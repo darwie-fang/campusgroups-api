@@ -45,19 +45,42 @@ class SessionExpired(Exception):
 
 def login(timeout_minutes: int = 5) -> None:
     """Open a real browser window; you sign in with UNI + Duo; we save cookies."""
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as PWError, sync_playwright
+
+    def _signed_in(page) -> bool:
+        """Definitive check: a logged-in-only endpoint returns JSON (not a login/redirect)."""
+        try:
+            res = page.request.get(f"{BASE}/mobile_ws/v17/mobile_header_groups?search=&all=false",
+                                   headers={"Accept": "application/json"})
+            if not res.ok:
+                return False
+            body = res.text().strip()
+            return body[:1] in ("[", "{") and '"logout":true' not in body.replace(" ", "")
+        except PWError:
+            return False   # a redirect aborted the request mid-flight; try again next poll
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
         ctx = browser.new_context()
         page = ctx.new_page()
-        page.goto(f"{BASE}/club_signup?all_my_groups=my_groups")
+        try:
+            page.goto(f"{BASE}/club_signup?all_my_groups=my_groups")
+        except PWError:
+            pass   # the page may redirect to the login immediately; that's fine
         print("Sign in with your UNI and approve Duo in the browser window...")
-        page.wait_for_url(
-            lambda url: url.startswith(BASE) and "/auth/login" not in url,
-            timeout=timeout_minutes * 60_000,
-        )
-        page.wait_for_load_state("networkidle")
+
+        deadline = time.time() + timeout_minutes * 60
+        ok = False
+        while time.time() < deadline:
+            if _signed_in(page):
+                ok = True
+                break
+            page.wait_for_timeout(1500)   # poll; robust to the SSO redirect chain aborting navigations
+        if not ok:
+            browser.close()
+            raise SessionExpired("Sign-in didn't complete in time. Run this again and finish within "
+                                 f"{timeout_minutes} minutes.")
+
         SESSION_DIR.mkdir(mode=0o700, exist_ok=True)
         ctx.storage_state(path=str(SESSION_FILE))
         os.chmod(SESSION_FILE, 0o600)
