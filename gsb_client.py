@@ -147,6 +147,32 @@ class GSBClient:
         self._s = s
         return s
 
+    def _persist(self) -> None:
+        """Save the session's CURRENT cookies back to SESSION_FILE.
+
+        CampusGroups refreshes cookies on every response (a rotating session cookie and a
+        ~7-day load-balancer cookie). The live `requests.Session` keeps them in memory, but
+        without writing them back the next process to start reads the original saved login,
+        which CampusGroups has already rotated past, and gets logged out. Persisting after
+        each request is what a browser does, and what makes the login survive a restart.
+        Best-effort and atomic; never raises.
+        """
+        s = self._s
+        if s is None:
+            return
+        try:
+            cookies = [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path or "/"}
+                       for c in s.cookies]
+            if not cookies:
+                return
+            SESSION_DIR.mkdir(mode=0o700, exist_ok=True)
+            tmp = SESSION_FILE.with_name(SESSION_FILE.name + ".tmp")
+            tmp.write_text(json.dumps({"cookies": cookies}))
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, SESSION_FILE)   # atomic: a reader never sees a half-written file
+        except OSError:
+            pass
+
     def _get(self, path: str, **params) -> object:
         r = self._session().get(f"{BASE}{path}", params=params, timeout=20,
                                 allow_redirects=False)
@@ -155,6 +181,7 @@ class GSBClient:
                 or not body.startswith(("[", "{")):
             self._s = None
             raise SessionExpired("CampusGroups session expired. Run: python gsb.py login")
+        self._persist()   # keep the cookies CampusGroups just refreshed
         return json.loads(body)
 
     def _get_html(self, path: str, **params) -> str:
@@ -163,6 +190,7 @@ class GSBClient:
         if r.status_code in (301, 302, 401, 403) or "/auth/login" in r.text[:2000]:
             self._s = None
             raise SessionExpired("CampusGroups session expired. Run: python gsb.py login")
+        self._persist()
         return r.text
 
     def _post(self, path: str, data: dict, referer: str) -> requests.Response:
@@ -172,6 +200,7 @@ class GSBClient:
         if r.status_code in (301, 302, 401, 403) and "/auth/login" in r.headers.get("Location", ""):
             self._s = None
             raise SessionExpired("CampusGroups session expired. Run: python gsb.py login")
+        self._persist()
         return r
 
     def _cached(self, key: str, fn):
