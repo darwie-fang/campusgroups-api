@@ -125,6 +125,14 @@ else
   ok "Logged in"
 fi
 
+# --- 4b. Upload to the cloud relay, if set up ------------------------------------
+# When ~/.gsb-api/cloud.json exists (set once with cloud_upload.py --configure),
+# send the fresh login to Claude on the web so it works there with no attach/paste.
+if [[ -f "$HOME/.gsb-api/cloud.json" ]]; then
+  bold "4b. Send your login to Claude on the web"
+  "$VPY" "$DIR/cloud_upload.py" || info "Couldn't upload this time; your desktop login still works."
+fi
+
 # --- 5. Connect to the Claude app ------------------------------------------------
 bold "5. Connect to the Claude app"
 if [[ ! -d "/Applications/Claude.app" && ! -d "$HOME/Applications/Claude.app" ]]; then
