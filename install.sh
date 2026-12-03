@@ -45,4 +45,11 @@ fi
 cp -R "$SRC/." "$TARGET/" || fail "Couldn't copy the files into $TARGET."
 echo "$CHANNEL" > "$TARGET/.channel"
 
+# Put a double-click launcher on the Desktop so future logins need no Terminal.
+if [[ -f "$TARGET/CampusGroups Login.command" && -d "$HOME/Desktop" ]]; then
+  cp "$TARGET/CampusGroups Login.command" "$HOME/Desktop/CampusGroups Login.command" 2>/dev/null \
+    && chmod +x "$HOME/Desktop/CampusGroups Login.command" 2>/dev/null \
+    && echo "Put 'CampusGroups Login' on your Desktop — double-click it to sign in next time."
+fi
+
 exec bash "$TARGET/setup.sh"
